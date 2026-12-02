@@ -90,6 +90,10 @@ Dann gehört der Eintrag noch zu einer früheren Version. Ein- und Ausschalten h
 
 Ab Version 0.2.2 werden Builds ohne Zertifikat mit einer festen Signatur-Anforderung (nur Bundle-ID) signiert, damit die Freigabe Updates überstehen soll.
 
+### Ein Fenster landet auf dem falschen Bildschirm
+
+Unter *Einstellungen › Allgemein › Protokoll* (oder in der Menüleiste über **„Protokoll kopieren“**) steht, welche Fenster beim Start wo erschienen sind und was Display Manager warum verschoben hat. Taucht ein Fenster dort nicht als „wiederhergestellt“ auf, hat es die App selbst oder macOS verschoben.
+
 ## Selbst bauen
 
 ```bash

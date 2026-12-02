@@ -82,6 +82,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         if let staged = Updater.shared.stagedVersion {
             menu.addItem(item("Update \(staged) jetzt installieren", #selector(installUpdate)))
         }
+        menu.addItem(item("Protokoll kopieren", #selector(copyLog)))
         menu.addItem(item("Einstellungen …", #selector(showSettings), key: ","))
         menu.addItem(item("Display Manager beenden", #selector(quit), key: "q"))
     }
@@ -119,6 +120,8 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     @objc private func installUpdate() { Updater.shared.installNow() }
 
     @objc private func showSettings() { openSettings() }
+
+    @objc private func copyLog() { ActivityLog.copyToClipboard() }
 
     @objc private func quit() { NSApp.terminate(nil) }
 }

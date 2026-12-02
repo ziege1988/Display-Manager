@@ -78,8 +78,22 @@ final class WindowStore: ObservableObject {
 
     /// Sucht das gespeicherte Fenster, das zu einem neu geöffneten Fenster passt.
     /// Reihenfolge: gleiches Dokument → gleicher Titel → (optional) zuletzt geändertes Fenster.
+    /// Ähnliche Größe? Verhindert, dass z. B. ein kleines Widget-Fenster die Position
+    /// des großen Hauptfensters bekommt. (Flächen höchstens Faktor 4 auseinander.)
+    static func similarSize(_ frame: SavedFrame, _ size: CGSize?) -> Bool {
+        guard let size, size.width > 0, size.height > 0 else { return true }
+        let a = frame.width * frame.height
+        let b = Double(size.width * size.height)
+        guard a > 0, b > 0 else { return true }
+        return max(a, b) / min(a, b) <= 4
+    }
+
+    private static func newestFrame(_ record: WindowRecord) -> SavedFrame? {
+        record.frames.values.max { $0.savedAt < $1.savedAt }
+    }
+
     func matchRecord(bundleID: String, title: String, document: String?, kind: AX.WindowKind,
-                     excluding: Set<UUID>, allowFallback: Bool) -> WindowRecord? {
+                     excluding: Set<UUID>, allowFallback: Bool, currentSize: CGSize? = nil) -> WindowRecord? {
         guard let app = apps[bundleID] else { return nil }
         let isDialog = kind == .dialog
         let candidates = app.windows.filter { !excluding.contains($0.id) && $0.isDialog == isDialog }
@@ -88,7 +102,11 @@ final class WindowStore: ObservableObject {
            let r = candidates.filter({ $0.title == title }).max(by: { $0.lastUsed < $1.lastUsed }) {
             return r
         }
-        if allowFallback { return candidates.max { $0.lastUsed < $1.lastUsed } }
+        if allowFallback {
+            return candidates
+                .filter { record in Self.newestFrame(record).map { Self.similarSize($0, currentSize) } ?? false }
+                .max { $0.lastUsed < $1.lastUsed }
+        }
         return nil
     }
 
@@ -100,7 +118,7 @@ final class WindowStore: ObservableObject {
     /// Bevorzugt den Rahmen genau dieser Kombination, sonst den jüngsten Rahmen auf einem
     /// aktuell angeschlossenen Bildschirm.
     func targetFrame(bundleID: String, recordID: UUID?, configKey: String, useAppFallback: Bool,
-                     isConnected: (String) -> Bool) -> SavedFrame? {
+                     currentSize: CGSize? = nil, isConnected: (String) -> Bool) -> SavedFrame? {
         func pick(_ frames: [String: SavedFrame]) -> SavedFrame? {
             if let f = frames[configKey], isConnected(f.displayUUID) { return f }
             return frames.values.filter { isConnected($0.displayUUID) }.max { $0.savedAt < $1.savedAt }
@@ -109,7 +127,8 @@ final class WindowStore: ObservableObject {
         if let recordID, let record = app.windows.first(where: { $0.id == recordID }), let f = pick(record.frames) {
             return f
         }
-        return useAppFallback ? pick(app.lastFrames) : nil
+        guard useAppFallback, let f = pick(app.lastFrames), Self.similarSize(f, currentSize) else { return nil }
+        return f
     }
 
     // MARK: - Speichern

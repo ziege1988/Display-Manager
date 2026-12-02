@@ -101,6 +101,8 @@ final class WindowTracker {
         // Direkt nach dem Hochfahren/Anmelden: auch bereits laufende Apps korrigieren,
         // denn macOS stellt Fenster beim Anmelden oft falsch wieder her.
         let freshLogin = ProcessInfo.processInfo.systemUptime < 600
+        ActivityLog.add("──── Start \(Bundle.main.shortVersion) · Mac läuft seit \(Int(ProcessInfo.processInfo.systemUptime)) s · \(freshLogin ? "frisch angemeldet: laufende Apps werden korrigiert" : "laufende Apps werden nur gemerkt")")
+        ActivityLog.add("Bildschirme: \(displays.connected.map { "\($0.name) \(ActivityLog.frame($0.bounds))" }.joined(separator: " | "))")
         for app in NSWorkspace.shared.runningApplications {
             attach(app, inLaunchPhase: freshLogin)
         }
@@ -122,6 +124,7 @@ final class WindowTracker {
     private func attach(_ app: NSRunningApplication, inLaunchPhase: Bool) {
         guard shouldTrack(app), observers[app.processIdentifier] == nil else { return }
         let observer = AppObserver(app: app, tracker: self, inLaunchPhase: inLaunchPhase)
+        if inLaunchPhase, isRunning, observers.count > 0 { ActivityLog.add("App gestartet: \(observer.name)") }
         observers[app.processIdentifier] = observer
         observer.start()
     }
@@ -168,6 +171,7 @@ final class WindowTracker {
         displayChangeInProgress = false
         suppressSaving(for: 5)
         Log.displays.info("Bildschirm-Konfiguration geändert: \(self.displays.configurationKey, privacy: .public)")
+        ActivityLog.add("Bildschirme geändert: \(displays.connected.map { "\($0.name) \(ActivityLog.frame($0.bounds))" }.joined(separator: " | "))")
         PhotoshopDuplicator.shared.replaceDuplicates()
         guard prefs.restoreOnDisplayChange else { return }
         restoreAll()
@@ -367,6 +371,9 @@ final class AppObserver {
             }
         }
 
+        if restore, inLaunchPhase, let frame = AX.frame(element) {
+            ActivityLog.add("\(name): \(kind == .dialog ? "Pop-up" : "Fenster") „\(AX.title(element))“ erschienen auf \(ActivityLog.describe(frame))")
+        }
         if restore {
             for delay in (kind == .dialog ? Self.dialogRestoreDelays : Self.restoreDelays) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak tracked] in
@@ -411,6 +418,7 @@ final class AppObserver {
                 tracked.protectCorrections += 1
                 AX.applyFrame(tracked.element, target, app: self.appElement)
                 Log.windows.info("\(self.name, privacy: .public): Fremde Änderung korrigiert (\(tracked.protectCorrections))")
+                ActivityLog.add("\(self.name): „\(AX.title(tracked.element))“ wurde von der App/macOS verschoben \(ActivityLog.describe(current)) – zurückgesetzt → \(ActivityLog.describe(target))")
             }
             tracked.protectWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
@@ -453,7 +461,8 @@ final class AppObserver {
         return store.matchRecord(bundleID: bundleID, title: title,
                                  document: AX.document(tracked.element), kind: tracked.kind,
                                  excluding: otherRecordIDs(than: tracked),
-                                 allowFallback: allowFallback && tracked.kind == .standard)
+                                 allowFallback: allowFallback && tracked.kind == .standard,
+                                 currentSize: AX.size(tracked.element))
     }
 
     private func targetRect(for tracked: TrackedWindow, useAppFallback: Bool) -> CGRect? {
@@ -462,6 +471,7 @@ final class AppObserver {
         guard let saved = tracker.store.targetFrame(bundleID: bundleID, recordID: tracked.recordID,
                                                     configKey: displays.configurationKey,
                                                     useAppFallback: useAppFallback,
+                                                    currentSize: AX.size(tracked.element),
                                                     isConnected: { displays.isConnected($0) }) else { return nil }
         return displays.globalRect(for: saved)
     }
@@ -496,7 +506,18 @@ final class AppObserver {
         if !current.isClose(to: target) {
             AX.applyFrame(tracked.element, target, app: appElement)
             Log.windows.info("\(self.name, privacy: .public): Fenster wiederhergestellt → \(NSStringFromRect(target), privacy: .public)")
+            ActivityLog.add("\(name): „\(AX.title(tracked.element))“ wiederhergestellt (\(matchReason(tracked))) \(ActivityLog.describe(current)) → \(ActivityLog.describe(target))")
         }
+    }
+
+    /// Warum wurde dieser Eintrag gewählt? (für das Protokoll)
+    private func matchReason(_ tracked: TrackedWindow) -> String {
+        guard let id = tracked.recordID, let record = tracker?.store.record(bundleID: bundleID, id: id) else {
+            return "zuletzt genutzte Größe der App"
+        }
+        if let doc = AX.document(tracked.element), record.document == doc { return "gleiches Dokument" }
+        if !record.title.isEmpty, record.title == AX.title(tracked.element) { return "gleicher Titel" }
+        return "zuletzt verwendetes Fenster „\(record.title)“"
     }
 
     /// Liegt an der Zielstelle schon ein anderes Fenster dieser App, versetzt daneben öffnen (wie macOS).
@@ -526,6 +547,7 @@ final class AppObserver {
                     AX.setPosition(tracked.element, target.origin)
                 }
                 Log.windows.info("\(self.name, privacy: .public): Pop-up „\(AX.title(tracked.element), privacy: .public)“ wiederhergestellt")
+                ActivityLog.add("\(name): Pop-up „\(AX.title(tracked.element))“ wiederhergestellt \(ActivityLog.describe(current)) → \(ActivityLog.describe(target))")
             }
             return
         }
@@ -546,6 +568,7 @@ final class AppObserver {
         origin.y = min(max(origin.y, area.minY), area.maxY - current.height)
         AX.setPosition(tracked.element, origin)
         Log.windows.info("\(self.name, privacy: .public): Pop-up zum Programmfenster auf „\(parentDisplay.name, privacy: .public)“ geholt")
+        ActivityLog.add("\(name): Pop-up „\(AX.title(tracked.element))“ zum Programmfenster geholt: „\(dialogDisplay.name)“ → „\(parentDisplay.name)“")
     }
 
     /// Bereits offene Fenster an ihre gespeicherte Position setzen (nach Bildschirmwechsel).
@@ -558,6 +581,7 @@ final class AppObserver {
             if !current.isClose(to: target) {
                 AX.applyFrame(tracked.element, target, app: appElement)
                 tracked.lastSaved = target
+                ActivityLog.add("\(name): „\(AX.title(tracked.element))“ nach Bildschirmwechsel zurückgeholt \(ActivityLog.describe(current)) → \(ActivityLog.describe(target))")
             }
         }
     }

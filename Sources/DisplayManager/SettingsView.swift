@@ -113,6 +113,15 @@ private struct GeneralTab: View {
                 Toggle("Fenster zurückholen, wenn Bildschirme an-/abgesteckt werden", isOn: $prefs.restoreOnDisplayChange)
                 Toggle("Pausiert", isOn: $prefs.paused)
             }
+            Section("Protokoll") {
+                HStack {
+                    Text("Was hat Display Manager wann verschoben und warum? Hilft bei der Fehlersuche.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Protokoll kopieren") { ActivityLog.copyToClipboard() }
+                    Button("Im Finder zeigen") { ActivityLog.reveal() }
+                }
+            }
             Section("Daten") {
                 HStack {
                     Text("Gespeichert in „~/Library/Application Support/Display Manager“")
