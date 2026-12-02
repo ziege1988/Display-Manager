@@ -153,15 +153,32 @@ enum AX {
         }
     }
 
-    /// Nur „normale“ Fenster – keine Dialoge, Paletten, Sheets, Vollbild- oder minimierten Fenster.
-    static func isStandardWindow(_ element: AXUIElement) -> Bool {
-        guard string(element, kAXRoleAttribute as String) == (kAXWindowRole as String),
-              string(element, kAXSubroleAttribute as String) == (kAXStandardWindowSubrole as String) else { return false }
-        if bool(element, kAXMinimizedAttribute as String) == true { return false }
-        if bool(element, "AXFullScreen") == true { return false }
-        if let s = size(element), s.width < 60 || s.height < 40 { return false }
-        return true
+    /// Art eines Fensters, das Display Manager verwaltet.
+    enum WindowKind: String {
+        /// Normales Fenster (Dokument, Finder-Fenster, Browser …)
+        case standard
+        /// Pop-up: Dialog, Filter-/Einstellungsfenster, Info-Fenster, schwebende Palette
+        case dialog
     }
+
+    /// Art des Fensters – oder `nil` für Dinge, die nicht verschoben werden sollen
+    /// (Sheets, Menüs, Tooltips, Vollbild, minimiert, winzig).
+    static func windowKind(_ element: AXUIElement) -> WindowKind? {
+        guard string(element, kAXRoleAttribute as String) == (kAXWindowRole as String) else { return nil }
+        let kind: WindowKind
+        switch string(element, kAXSubroleAttribute as String) {
+        case "AXStandardWindow": kind = .standard
+        case "AXDialog", "AXFloatingWindow", "AXSystemDialog", "AXSystemFloatingWindow": kind = .dialog
+        default: return nil
+        }
+        if bool(element, kAXMinimizedAttribute as String) == true { return nil }
+        if bool(element, "AXFullScreen") == true { return nil }
+        if let s = size(element), s.width < 60 || s.height < 40 { return nil }
+        return kind
+    }
+
+    /// Nur „normale“ Fenster – keine Dialoge, Paletten, Sheets, Vollbild- oder minimierten Fenster.
+    static func isStandardWindow(_ element: AXUIElement) -> Bool { windowKind(element) == .standard }
 
     static func title(_ element: AXUIElement) -> String {
         string(element, kAXTitleAttribute as String) ?? ""

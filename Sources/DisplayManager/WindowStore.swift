@@ -22,6 +22,10 @@ struct WindowRecord: Codable, Identifiable, Equatable {
     var lastChanged: Date
     /// Zuletzt aktiv (fokussiert) oder geschlossen – bestimmt das „zuletzt verwendete“ Fenster.
     var lastActive: Date?
+    /// "dialog" für Pop-ups; fehlt bei normalen Fenstern (ältere Einträge).
+    var kind: String?
+
+    var isDialog: Bool { kind == AX.WindowKind.dialog.rawValue }
 
     var lastUsed: Date { max(lastChanged, lastActive ?? .distantPast) }
 }
@@ -41,7 +45,7 @@ struct AppRecord: Codable, Identifiable, Equatable {
 /// Dauerhafter Speicher für Fensterpositionen (JSON in „Application Support/Display Manager“).
 final class WindowStore: ObservableObject {
     static let shared = WindowStore()
-    static let maxWindowsPerApp = 40
+    static let maxWindowsPerApp = 60
 
     @Published private(set) var apps: [String: AppRecord] = [:]
     private var saveWork: DispatchWorkItem?
@@ -74,10 +78,11 @@ final class WindowStore: ObservableObject {
 
     /// Sucht das gespeicherte Fenster, das zu einem neu geöffneten Fenster passt.
     /// Reihenfolge: gleiches Dokument → gleicher Titel → (optional) zuletzt geändertes Fenster.
-    func matchRecord(bundleID: String, title: String, document: String?, excluding: Set<UUID>,
-                     allowFallback: Bool) -> WindowRecord? {
+    func matchRecord(bundleID: String, title: String, document: String?, kind: AX.WindowKind,
+                     excluding: Set<UUID>, allowFallback: Bool) -> WindowRecord? {
         guard let app = apps[bundleID] else { return nil }
-        let candidates = app.windows.filter { !excluding.contains($0.id) }
+        let isDialog = kind == .dialog
+        let candidates = app.windows.filter { !excluding.contains($0.id) && $0.isDialog == isDialog }
         if let document, let r = candidates.first(where: { $0.document == document }) { return r }
         if !title.isEmpty,
            let r = candidates.filter({ $0.title == title }).max(by: { $0.lastUsed < $1.lastUsed }) {
@@ -112,7 +117,8 @@ final class WindowStore: ObservableObject {
     /// Speichert den Rahmen eines Fensters und liefert die ID des zugehörigen Eintrags.
     @discardableResult
     func save(bundleID: String, appName: String, recordID: UUID?, title: String, document: String?,
-              frame: SavedFrame, configKey: String, excluding: Set<UUID>) -> UUID {
+              kind: AX.WindowKind, frame: SavedFrame, configKey: String, excluding: Set<UUID>) -> UUID {
+        let isDialog = kind == .dialog
         let now = Date()
         var app = apps[bundleID] ?? AppRecord(bundleID: bundleID, name: appName, excluded: false, windows: [],
                                               lastFrames: [:], lastUsed: now)
@@ -122,10 +128,10 @@ final class WindowStore: ObservableObject {
         var index: Int?
         if let recordID { index = app.windows.firstIndex { $0.id == recordID } }
         if index == nil, let document {
-            index = app.windows.firstIndex { $0.document == document && !excluding.contains($0.id) }
+            index = app.windows.firstIndex { $0.document == document && $0.isDialog == isDialog && !excluding.contains($0.id) }
         }
         if index == nil, !title.isEmpty {
-            index = app.windows.firstIndex { $0.title == title && !excluding.contains($0.id) }
+            index = app.windows.firstIndex { $0.title == title && $0.isDialog == isDialog && !excluding.contains($0.id) }
         }
 
         let id: UUID
@@ -137,14 +143,15 @@ final class WindowStore: ObservableObject {
             if changed {
                 app.windows[i].frames[configKey] = frame
                 app.windows[i].lastChanged = now
-                app.lastFrames[configKey] = frame
+                if !isDialog { app.lastFrames[configKey] = frame }
             }
             id = app.windows[i].id
         } else {
             id = UUID()
             app.windows.append(WindowRecord(id: id, title: title, document: document,
-                                            frames: [configKey: frame], lastChanged: now, lastActive: now))
-            app.lastFrames[configKey] = frame
+                                            frames: [configKey: frame], lastChanged: now, lastActive: now,
+                                            kind: isDialog ? AX.WindowKind.dialog.rawValue : nil))
+            if !isDialog { app.lastFrames[configKey] = frame }
         }
 
         if app.windows.count > Self.maxWindowsPerApp {

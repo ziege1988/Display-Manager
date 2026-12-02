@@ -12,6 +12,8 @@ Eine kleine Hintergrund-App für macOS, die nur in der Menüleiste lebt. Sie mer
 - **Startet automatisch beim Anmelden.** Das ist beim ersten Start schon aktiviert und lässt sich in den Einstellungen abschalten.
 - **Merkt sich alle Bildschirme** über eine stabile Kennung (Hersteller, Modell und Seriennummer), auch wenn sie gerade nicht angeschlossen sind.
 - **Merkt sich Fenster** je App: Bildschirm, Position und Größe. Ein Fenster wird über die Dokument-Datei, den Fenstertitel oder als zuletzt genutztes Fenster der App wiedererkannt.
+- **Pop-ups werden mitgemerkt:** Dialoge, Filter- und Einstellungsfenster (z. B. „Verflüssigen“, „Bildgröße“), Info-Fenster und schwebende Paletten werden am Titel wiedererkannt und erscheinen dort, wo du sie zuletzt hingezogen hast. Unbekannte Pop-ups, die auf einem anderen Bildschirm als ihr Programm aufgehen, holt Display Manager zum Programmfenster.
+- **Neue Fenster (z. B. ⌘N im Finder)** öffnen dort, wo das zuletzt geschlossene Fenster der App war. Liegt dort schon ein Fenster, wird leicht versetzt geöffnet.
 - **Speichert getrennt pro Bildschirm-Kombination.** „MacBook allein“ und „MacBook + 2 Monitore“ haben jeweils eigene Positionen.
 - **Schützt die wiederhergestellte Position.** Verschiebt oder verkleinert eine App ihr Fenster in den ersten 25 Sekunden nach dem Öffnen selbst (z. B. Photoshop beim Laden des Arbeitsbereichs), wird das korrigiert und nicht als neue Vorgabe gespeichert. Was du selbst mit der Maus machst, hat immer Vorrang.
 - **„Zuletzt verwendet“ heißt wirklich zuletzt benutzt:** Beim Start einer App zählt das zuletzt fokussierte oder geschlossene Fenster, nicht das zuletzt verschobene.
@@ -110,7 +112,8 @@ Die Daten liegen unter `~/Library/Application Support/Display Manager/`. Die Pro
 ## Bekannte Grenzen
 
 - **Links/Browser-Tabs:** Browserfenster werden über ihren Titel wiedererkannt. Display Manager öffnet aber keine Links oder Apps selbst, sondern ordnet Fenster an, sobald sie geöffnet werden.
-- **Vollbild, Dialoge, Paletten und minimierte Fenster** werden bewusst nicht verschoben.
+- **Vollbild, minimierte Fenster, Sheets** (an ein Fenster angeheftete Dialoge) und **Pop-ups ohne Titel** werden bewusst nicht verschoben.
+- **Öffnen-/Sichern-Dialoge** mancher Apps laufen bei macOS als eigener Systemdienst und lassen sich nicht zuverlässig zuordnen.
 - **Zwei baugleiche Monitore ohne Seriennummer** können dieselbe Kennung haben.
 - Fenster auf anderen **Schreibtischen (Spaces)** meldet macOS teilweise erst, wenn der jeweilige Schreibtisch aktiv ist.
 - Manche Apps (z. B. einige Java- oder Spiele-Apps) unterstützen die Accessibility-API nicht oder nur eingeschränkt.

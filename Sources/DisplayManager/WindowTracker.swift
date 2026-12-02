@@ -222,6 +222,11 @@ final class AppObserver {
         var protectWork: DispatchWorkItem?
         var saveWork: DispatchWorkItem?
 
+        var kind: AX.WindowKind = .standard
+        /// Mitten in der Sitzung neu geöffnet (z. B. ⌘N im Finder), nicht beim App-Start.
+        var newlyCreated = false
+        var followedParent = false
+
         init(element: AXUIElement, graceUntil: Date) {
             self.element = element
             self.graceUntil = graceUntil
@@ -233,6 +238,9 @@ final class AppObserver {
     /// Prüfzeitpunkte nach dem Öffnen eines Fensters. Mehrfach, weil manche Apps ihre
     /// eigene (evtl. falsche) Position erst nachträglich setzen.
     static let restoreDelays: [TimeInterval] = [0.25, 0.9, 2.0, 3.5, 5.0]
+    /// Pop-ups erscheinen sofort an ihrer Stelle – schnell eingreifen, damit sie nicht sichtbar springen.
+    static let dialogRestoreDelays: [TimeInterval] = [0.03, 0.15, 0.5, 1.2]
+    static let dialogGraceDuration: TimeInterval = 1.8
     static let graceDuration: TimeInterval = 6.5
     static let launchPhaseDuration: TimeInterval = 20
     /// So lange nach dem Öffnen werden fremde (nicht vom Nutzer ausgelöste) Änderungen korrigiert.
@@ -310,7 +318,7 @@ final class AppObserver {
         guard !stopped else { return }
         switch notification {
         case "AXWindowCreated":
-            discover(element, allowRestore: true)
+            discover(element, allowRestore: true, newlyCreated: true)
         case "AXFocusedWindowChanged", "AXMainWindowChanged":
             // Manche Apps melden neue Fenster nicht – über den Fokus trotzdem finden.
             discover(element, allowRestore: inLaunchPhase)
@@ -332,22 +340,25 @@ final class AppObserver {
         }
     }
 
-    private func discover(_ element: AXUIElement, allowRestore: Bool, isRetry: Bool = false) {
+    private func discover(_ element: AXUIElement, allowRestore: Bool, isRetry: Bool = false, newlyCreated: Bool = false) {
         let key = WindowKey(element)
         guard windows[key] == nil, tracker?.isIgnored(element) != true else { return }
-        guard AX.isStandardWindow(element) else {
+        guard let kind = AX.windowKind(element) else {
             // Rolle/Subrolle sind direkt nach dem Erzeugen manchmal noch nicht gesetzt.
             if !isRetry {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                    self?.discover(element, allowRestore: allowRestore, isRetry: true)
+                    self?.discover(element, allowRestore: allowRestore, isRetry: true, newlyCreated: newlyCreated)
                 }
             }
             return
         }
 
         let restore = allowRestore && (tracker?.restoreAllowed(for: bundleID) ?? false)
+        let grace = kind == .dialog ? Self.dialogGraceDuration : Self.graceDuration
         let tracked = TrackedWindow(element: element,
-                                    graceUntil: restore ? Date().addingTimeInterval(Self.graceDuration) : .distantPast)
+                                    graceUntil: restore ? Date().addingTimeInterval(grace) : .distantPast)
+        tracked.kind = kind
+        tracked.newlyCreated = newlyCreated && !inLaunchPhase
         windows[key] = tracked
 
         if let axObserver {
@@ -357,13 +368,13 @@ final class AppObserver {
         }
 
         if restore {
-            for delay in Self.restoreDelays {
+            for delay in (kind == .dialog ? Self.dialogRestoreDelays : Self.restoreDelays) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak tracked] in
                     guard let self, let tracked else { return }
                     self.attemptRestore(tracked)
                 }
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.graceDuration + 0.1) { [weak self, weak tracked] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + grace + 0.1) { [weak self, weak tracked] in
                 guard let self, let tracked else { return }
                 tracked.graceUntil = .distantPast
                 self.save(tracked)
@@ -436,9 +447,13 @@ final class AppObserver {
 
     private func match(_ tracked: TrackedWindow, allowFallback: Bool) -> WindowRecord? {
         guard let store = tracker?.store else { return nil }
-        return store.matchRecord(bundleID: bundleID, title: AX.title(tracked.element),
-                                 document: AX.document(tracked.element),
-                                 excluding: otherRecordIDs(than: tracked), allowFallback: allowFallback)
+        let title = AX.title(tracked.element)
+        // Pop-ups ohne Titel lassen sich nicht wiedererkennen.
+        if tracked.kind == .dialog && title.isEmpty { return nil }
+        return store.matchRecord(bundleID: bundleID, title: title,
+                                 document: AX.document(tracked.element), kind: tracked.kind,
+                                 excluding: otherRecordIDs(than: tracked),
+                                 allowFallback: allowFallback && tracked.kind == .standard)
     }
 
     private func targetRect(for tracked: TrackedWindow, useAppFallback: Bool) -> CGRect? {
@@ -451,20 +466,30 @@ final class AppObserver {
         return displays.globalRect(for: saved)
     }
 
+    private var openStandardWindowCount: Int { windows.values.filter { $0.kind == .standard }.count }
+
     private func attemptRestore(_ tracked: TrackedWindow) {
         guard !stopped, tracked.inGrace, !tracked.userTookOver,
               windows[WindowKey(tracked.element)] === tracked,
               let tracker, tracker.restoreAllowed(for: bundleID) else { return }
         // Während der Nutzer klickt/zieht, nicht eingreifen.
         guard NSEvent.pressedMouseButtons == 0 else { return }
-        guard AX.isStandardWindow(tracked.element), let current = AX.frame(tracked.element) else { return }
+        guard AX.windowKind(tracked.element) != nil, let current = AX.frame(tracked.element) else { return }
+
+        if tracked.kind == .dialog {
+            restoreDialog(tracked, current: current)
+            return
+        }
 
         // Titel ändern sich beim Laden (z. B. Browser) – daher bei jedem Versuch neu zuordnen.
-        // Beim Start der App oder wenn es ihr einziges Fenster ist, darf auf das zuletzt
-        // genutzte Fenster zurückgegriffen werden.
-        let allowFallback = inLaunchPhase || windows.count == 1
+        // Rückgriff auf ein früheres Fenster ohne gleichen Titel ist erlaubt:
+        //  - beim Start der App oder wenn es ihr einziges Fenster ist,
+        //  - bei neu geöffneten Fenstern (z. B. ⌘N im Finder): dann das zuletzt geschlossene Fenster.
+        let isOnlyWindow = openStandardWindowCount == 1
+        let allowFallback = inLaunchPhase || isOnlyWindow || tracked.newlyCreated
         tracked.recordID = match(tracked, allowFallback: allowFallback)?.id
-        guard let target = targetRect(for: tracked, useAppFallback: allowFallback) else { return }
+        guard var target = targetRect(for: tracked, useAppFallback: inLaunchPhase || isOnlyWindow) else { return }
+        target = cascadedIfOccupied(target, besides: tracked)
         tracked.restoredTarget = target
         tracked.protectUntil = Date().addingTimeInterval(Self.protectDuration)
 
@@ -474,11 +499,60 @@ final class AppObserver {
         }
     }
 
+    /// Liegt an der Zielstelle schon ein anderes Fenster dieser App, versetzt daneben öffnen (wie macOS).
+    private func cascadedIfOccupied(_ target: CGRect, besides tracked: TrackedWindow) -> CGRect {
+        let others = windows.values.filter { $0 !== tracked && $0.kind == .standard }.compactMap { AX.frame($0.element) }
+        var rect = target
+        var steps = 0
+        while steps < 8, others.contains(where: { abs($0.minX - rect.minX) < 6 && abs($0.minY - rect.minY) < 6 }) {
+            rect = rect.offsetBy(dx: 24, dy: 24)
+            steps += 1
+        }
+        guard steps > 0, let display = tracker?.displays.display(for: target) else { return target }
+        let b = display.bounds
+        if rect.maxX > b.maxX || rect.maxY > b.maxY { return target } // passt nicht mehr – dann deckungsgleich
+        return rect
+    }
+
+    /// Pop-ups: gemerkte Position (nach Titel) – sonst zumindest auf den Bildschirm des Programmfensters holen.
+    private func restoreDialog(_ tracked: TrackedWindow, current: CGRect) {
+        tracked.recordID = match(tracked, allowFallback: false)?.id
+        if tracked.recordID != nil, let target = targetRect(for: tracked, useAppFallback: false) {
+            if !current.isClose(to: target) {
+                if AX.isSettable(tracked.element, kAXSizeAttribute as String) {
+                    AX.applyFrame(tracked.element, target, app: appElement)
+                } else {
+                    // Feste Größe: nur die Position setzen.
+                    AX.setPosition(tracked.element, target.origin)
+                }
+                Log.windows.info("\(self.name, privacy: .public): Pop-up „\(AX.title(tracked.element), privacy: .public)“ wiederhergestellt")
+            }
+            return
+        }
+        // Unbekanntes Pop-up auf einem anderen Bildschirm als das Programmfenster? Dann dorthin holen.
+        guard !tracked.followedParent, let tracker,
+              let mainValue = AX.copy(appElement, kAXMainWindowAttribute as String) ?? AX.copy(appElement, kAXFocusedWindowAttribute as String),
+              CFGetTypeID(mainValue) == AXUIElementGetTypeID() else { return }
+        let mainWindow = mainValue as! AXUIElement // swiftlint:disable:this force_cast
+        guard !CFEqual(mainWindow, tracked.element), AX.windowKind(mainWindow) == .standard,
+              let parentFrame = AX.frame(mainWindow),
+              let parentDisplay = tracker.displays.display(for: parentFrame),
+              let dialogDisplay = tracker.displays.display(for: current),
+              parentDisplay.uuid != dialogDisplay.uuid else { return }
+        tracked.followedParent = true
+        let area = tracker.displays.visibleRect(for: parentDisplay)
+        var origin = CGPoint(x: parentFrame.midX - current.width / 2, y: parentFrame.midY - current.height / 2)
+        origin.x = min(max(origin.x, area.minX), area.maxX - current.width)
+        origin.y = min(max(origin.y, area.minY), area.maxY - current.height)
+        AX.setPosition(tracked.element, origin)
+        Log.windows.info("\(self.name, privacy: .public): Pop-up zum Programmfenster auf „\(parentDisplay.name, privacy: .public)“ geholt")
+    }
+
     /// Bereits offene Fenster an ihre gespeicherte Position setzen (nach Bildschirmwechsel).
     func restoreOpenWindows() {
         guard !stopped, let tracker, tracker.restoreAllowed(for: bundleID) else { return }
         for tracked in windows.values where !tracked.inGrace {
-            guard AX.isStandardWindow(tracked.element), let current = AX.frame(tracked.element) else { continue }
+            guard AX.windowKind(tracked.element) != nil, let current = AX.frame(tracked.element) else { continue }
             if tracked.recordID == nil { tracked.recordID = match(tracked, allowFallback: false)?.id }
             guard tracked.recordID != nil, let target = targetRect(for: tracked, useAppFallback: false) else { continue }
             if !current.isClose(to: target) {
@@ -510,8 +584,10 @@ final class AppObserver {
 
     private func save(_ tracked: TrackedWindow) {
         guard !stopped, let tracker, tracker.savingAllowed, !tracker.store.isExcluded(bundleID),
-              AX.isStandardWindow(tracked.element),
+              AX.windowKind(tracked.element) != nil,
               let frame = AX.frame(tracked.element) else { return }
+        // Pop-ups ohne Titel lassen sich später nicht wiedererkennen – nicht speichern.
+        if tracked.kind == .dialog && AX.title(tracked.element).isEmpty { return }
         if let last = tracked.lastSaved, tracked.recordID != nil, last.isClose(to: frame, tolerance: 0.5) { return }
         guard let display = tracker.displays.display(for: frame) else { return }
 
@@ -522,7 +598,7 @@ final class AppObserver {
                                savedAt: Date())
         tracked.recordID = tracker.store.save(bundleID: bundleID, appName: name, recordID: tracked.recordID,
                                               title: AX.title(tracked.element), document: AX.document(tracked.element),
-                                              frame: saved, configKey: tracker.displays.configurationKey,
+                                              kind: tracked.kind, frame: saved, configKey: tracker.displays.configurationKey,
                                               excluding: otherRecordIDs(than: tracked))
         tracked.lastSaved = frame
     }
