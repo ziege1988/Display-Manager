@@ -456,8 +456,6 @@ final class AppObserver {
     private func match(_ tracked: TrackedWindow, allowFallback: Bool) -> WindowRecord? {
         guard let store = tracker?.store else { return nil }
         let title = AX.title(tracked.element)
-        // Pop-ups ohne Titel lassen sich nicht wiedererkennen.
-        if tracked.kind == .dialog && title.isEmpty { return nil }
         return store.matchRecord(bundleID: bundleID, title: title,
                                  document: AX.document(tracked.element), kind: tracked.kind,
                                  excluding: otherRecordIDs(than: tracked),
@@ -552,6 +550,10 @@ final class AppObserver {
             return
         }
         // Unbekanntes Pop-up auf einem anderen Bildschirm als das Programmfenster? Dann dorthin holen.
+        // Nur echte Dialoge, die während der Arbeit neu aufgehen – niemals schwebende Fenster
+        // (Widgets, Paletten, Mini-Player) und nichts, was die App beim Start selbst platziert.
+        let subrole = AX.string(tracked.element, kAXSubroleAttribute as String)
+        guard tracked.newlyCreated, subrole == "AXDialog" || subrole == "AXSystemDialog" else { return }
         guard !tracked.followedParent, let tracker,
               let mainValue = AX.copy(appElement, kAXMainWindowAttribute as String) ?? AX.copy(appElement, kAXFocusedWindowAttribute as String),
               CFGetTypeID(mainValue) == AXUIElementGetTypeID() else { return }
@@ -610,8 +612,6 @@ final class AppObserver {
         guard !stopped, let tracker, tracker.savingAllowed, !tracker.store.isExcluded(bundleID),
               AX.windowKind(tracked.element) != nil,
               let frame = AX.frame(tracked.element) else { return }
-        // Pop-ups ohne Titel lassen sich später nicht wiedererkennen – nicht speichern.
-        if tracked.kind == .dialog && AX.title(tracked.element).isEmpty { return }
         if let last = tracked.lastSaved, tracked.recordID != nil, last.isClose(to: frame, tolerance: 0.5) { return }
         guard let display = tracker.displays.display(for: frame) else { return }
 

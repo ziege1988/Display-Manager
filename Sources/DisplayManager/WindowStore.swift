@@ -88,6 +88,13 @@ final class WindowStore: ObservableObject {
         return max(a, b) / min(a, b) <= 4
     }
 
+    /// Praktisch gleiche Größe – so werden Pop-ups ohne Titel (Widgets, Paletten) wiedererkannt.
+    static func sameSize(_ frame: SavedFrame, _ size: CGSize?) -> Bool {
+        guard let size else { return false }
+        func close(_ a: Double, _ b: Double) -> Bool { abs(a - b) <= max(8, 0.05 * max(a, b)) }
+        return close(frame.width, Double(size.width)) && close(frame.height, Double(size.height))
+    }
+
     private static func newestFrame(_ record: WindowRecord) -> SavedFrame? {
         record.frames.values.max { $0.savedAt < $1.savedAt }
     }
@@ -101,6 +108,13 @@ final class WindowStore: ObservableObject {
         if !title.isEmpty,
            let r = candidates.filter({ $0.title == title }).max(by: { $0.lastUsed < $1.lastUsed }) {
             return r
+        }
+        if isDialog, title.isEmpty, document == nil {
+            // Pop-up ohne Titel: über seine (feste) Größe wiedererkennen.
+            return candidates
+                .filter { $0.title.isEmpty && $0.document == nil }
+                .filter { record in Self.newestFrame(record).map { Self.sameSize($0, currentSize) } ?? false }
+                .max { $0.lastUsed < $1.lastUsed }
         }
         if allowFallback {
             return candidates
@@ -151,6 +165,13 @@ final class WindowStore: ObservableObject {
         }
         if index == nil, !title.isEmpty {
             index = app.windows.firstIndex { $0.title == title && $0.isDialog == isDialog && !excluding.contains($0.id) }
+        }
+        if index == nil, isDialog, title.isEmpty, document == nil {
+            let size = CGSize(width: frame.width, height: frame.height)
+            index = app.windows.firstIndex { record in
+                record.isDialog && record.title.isEmpty && record.document == nil && !excluding.contains(record.id) &&
+                    (Self.newestFrame(record).map { Self.sameSize($0, size) } ?? false)
+            }
         }
 
         let id: UUID
