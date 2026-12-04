@@ -79,13 +79,13 @@ final class WindowStore: ObservableObject {
     /// Sucht das gespeicherte Fenster, das zu einem neu geöffneten Fenster passt.
     /// Reihenfolge: gleiches Dokument → gleicher Titel → (optional) zuletzt geändertes Fenster.
     /// Ähnliche Größe? Verhindert, dass z. B. ein kleines Widget-Fenster die Position
-    /// des großen Hauptfensters bekommt. (Flächen höchstens Faktor 4 auseinander.)
+    /// des großen Hauptfensters bekommt. (Flächen höchstens Faktor 2 auseinander.)
     static func similarSize(_ frame: SavedFrame, _ size: CGSize?) -> Bool {
         guard let size, size.width > 0, size.height > 0 else { return true }
         let a = frame.width * frame.height
         let b = Double(size.width * size.height)
         guard a > 0, b > 0 else { return true }
-        return max(a, b) / min(a, b) <= 4
+        return max(a, b) / min(a, b) <= 2
     }
 
     /// Praktisch gleiche Größe – so werden Pop-ups ohne Titel (Widgets, Paletten) wiedererkannt.

@@ -554,6 +554,8 @@ final class AppObserver {
         // (Widgets, Paletten, Mini-Player) und nichts, was die App beim Start selbst platziert.
         let subrole = AX.string(tracked.element, kAXSubroleAttribute as String)
         guard tracked.newlyCreated, subrole == "AXDialog" || subrole == "AXSystemDialog" else { return }
+        // Pop-ups ohne Titel sind meist Sprechblasen/Hinweise, die zu einer bestimmten Stelle gehören.
+        guard !AX.title(tracked.element).isEmpty else { return }
         guard !tracked.followedParent, let tracker,
               let mainValue = AX.copy(appElement, kAXMainWindowAttribute as String) ?? AX.copy(appElement, kAXFocusedWindowAttribute as String),
               CFGetTypeID(mainValue) == AXUIElementGetTypeID() else { return }
@@ -563,6 +565,13 @@ final class AppObserver {
               let parentDisplay = tracker.displays.display(for: parentFrame),
               let dialogDisplay = tracker.displays.display(for: current),
               parentDisplay.uuid != dialogDisplay.uuid else { return }
+        // Hat die App auf diesem Bildschirm noch ein anderes Fenster (Seitenleiste, Palette …),
+        // gehört das Pop-up vermutlich dorthin – dann nicht verschieben.
+        let anchoredHere = AX.windows(of: appElement).contains { window in
+            !CFEqual(window, tracked.element) && AX.windowKind(window) != nil &&
+                AX.frame(window).flatMap { tracker.displays.display(for: $0)?.uuid } == dialogDisplay.uuid
+        }
+        guard !anchoredHere else { return }
         tracked.followedParent = true
         let area = tracker.displays.visibleRect(for: parentDisplay)
         var origin = CGPoint(x: parentFrame.midX - current.width / 2, y: parentFrame.midY - current.height / 2)
