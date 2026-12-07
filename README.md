@@ -49,6 +49,10 @@ Ist das Duplikat schon offen, wird es nur wieder auf den Zielbildschirm gelegt, 
 
 Falls etwas nicht klappt, unter *Einstellungen › Photoshop* auf **„Diagnose kopieren“** klicken und den Text weitergeben. Er enthält die Menü- und Fensterdaten von Photoshop, aber keine Bildinhalte.
 
+## Laufwerke automatisch öffnen
+
+Unter **Einstellungen › Laufwerke** lassen sich externe Festplatten auswählen (z. B. „Shooting- Backup“). Sobald so ein Laufwerk angeschlossen wird, öffnet Display Manager es im Finder – auf dem Bildschirm, auf dem das Fenster zuletzt war. Alternativ kann statt des Finder-Fensters ein eigener Kurzbefehl ausgeführt werden (Name genau wie in der Kurzbefehle-App). Erkannt wird das Laufwerk an seiner Kennung und seinem Namen. Ist es beim Anmelden schon angeschlossen, passiert nichts – nur beim Anschließen.
+
 ## Installation
 
 1. Unter [Releases](https://github.com/ziege1988/Display-Manager/releases) die Datei `Display-Manager.zip` herunterladen und entpacken.

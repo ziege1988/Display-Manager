@@ -33,7 +33,7 @@ final class SettingsWindowController {
     }
 }
 
-enum SettingsTab: Hashable { case general, displays, apps, photoshop, updates }
+enum SettingsTab: Hashable { case general, displays, apps, drives, photoshop, updates }
 
 final class SettingsState: ObservableObject {
     static let shared = SettingsState()
@@ -48,6 +48,7 @@ struct SettingsView: View {
             GeneralTab().tabItem { Label("Allgemein", systemImage: "gearshape") }.tag(SettingsTab.general)
             DisplaysTab().tabItem { Label("Bildschirme", systemImage: "display.2") }.tag(SettingsTab.displays)
             AppsTab().tabItem { Label("Apps", systemImage: "macwindow.on.rectangle") }.tag(SettingsTab.apps)
+            DrivesTab().tabItem { Label("Laufwerke", systemImage: "externaldrive") }.tag(SettingsTab.drives)
             PhotoshopTab().tabItem { Label("Photoshop", systemImage: "rectangle.on.rectangle") }.tag(SettingsTab.photoshop)
             UpdatesTab().tabItem { Label("Updates", systemImage: "arrow.triangle.2.circlepath") }.tag(SettingsTab.updates)
         }
@@ -229,6 +230,74 @@ private struct AppIconView: View {
         } else {
             Image(systemName: "app.dashed").font(.title2).frame(width: 28, height: 28)
         }
+    }
+}
+
+// MARK: - Laufwerke
+
+private struct DrivesTab: View {
+    @ObservedObject private var watcher = DriveWatcher.shared
+
+    var body: some View {
+        Form {
+            Section {
+                Text("Ausgewählte Laufwerke öffnen sich automatisch, sobald sie angeschlossen werden. Das Finder-Fenster erscheint dabei auf dem Bildschirm, auf dem es zuletzt war.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section("Automatisch öffnen") {
+                if watcher.rules.isEmpty {
+                    Text("Noch kein Laufwerk ausgewählt – unten bei „Angeschlossene Laufwerke“ hinzufügen.")
+                        .foregroundStyle(.secondary)
+                }
+                ForEach($watcher.rules) { $rule in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Image(systemName: "externaldrive.fill")
+                            Text(rule.name).font(.headline)
+                            if watcher.isMounted(rule) != nil {
+                                Text("angeschlossen").font(.caption).foregroundStyle(.green)
+                            }
+                            Spacer()
+                            Toggle("Aktiv", isOn: $rule.enabled).toggleStyle(.switch).labelsHidden()
+                        }
+                        Picker("Aktion", selection: $rule.action) {
+                            ForEach(DriveRule.Action.allCases) { Text($0.label).tag($0) }
+                        }
+                        if rule.action == .runShortcut {
+                            TextField("Name des Kurzbefehls", text: $rule.shortcutName)
+                            Text("Genau so schreiben wie in der Kurzbefehle-App. Die Automation dort dann ausschalten, sonst läuft er doppelt.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        HStack {
+                            Button("Jetzt testen") { watcher.perform(rule) }
+                            Spacer()
+                            Button("Entfernen", role: .destructive) { watcher.removeRule(rule) }
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            Section("Angeschlossene Laufwerke") {
+                if watcher.mounted.isEmpty {
+                    Text("Zurzeit ist kein externes Laufwerk angeschlossen.").foregroundStyle(.secondary)
+                }
+                ForEach(watcher.mounted) { volume in
+                    HStack {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: volume.url.path))
+                            .resizable().frame(width: 20, height: 20)
+                        Text(volume.name)
+                        Spacer()
+                        if watcher.hasRule(for: volume) {
+                            Text("ausgewählt").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Button("Hinzufügen") { watcher.addRule(for: volume) }
+                        }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { watcher.refreshMounted() }
     }
 }
 

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusBar = StatusBarController { SettingsWindowController.shared.show() }
         LoginItem.enableOnFirstLaunch()
         CommandApps.installAll()
+        DriveWatcher.shared.start()
 
         // Erster Start nach einem Update?
         let defaults = UserDefaults.standard
